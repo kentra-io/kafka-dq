@@ -228,14 +228,32 @@ deltas:
       name: Expressions are compiled and type-checked before the rule set is usable
       text: |
         The engine SHALL compile every rule expression when the rule set is
-        compiled, type-checking it statically against the record type: each
-        field-level expression against the type of every field it may be
-        offered, and each record-level expression against the record type.
-        A condition expression SHALL type-check to a boolean. The engine SHALL
-        reject compilation of a rule set containing an expression that fails
-        to parse or type-check, reporting the offending rule's name together
-        with the failure, and SHALL NOT defer such a failure to evaluation
-        time.
+        compiled, type-checking it statically against the record type. A
+        record-level rule's expressions SHALL be type-checked against the
+        record type. A field-level rule's expressions SHALL be type-checked
+        once for each distinct combination of value type and containing
+        record type among the fields the rule may be offered (after its tag
+        filter). A condition expression SHALL type-check to a boolean.
+
+        The engine SHALL reject compilation of a rule set containing a rule
+        whose expression fails to parse, whose record-level expression fails
+        to type-check, whose field-level guard or condition fails to
+        type-check for every combination the rule may be offered, or which
+        declares no guard and whose field-level condition fails to type-check
+        for any combination it may be offered. It SHALL report the offending
+        rule's name together with the failure, and SHALL NOT defer such a
+        failure to evaluation time.
+
+        Where a field-level rule declares a guard and its condition fails to
+        type-check for some, but not all, combinations, the engine SHALL
+        compile the rule and hold back that type-check failure: a guard
+        cannot be decided before evaluation, so whether such a field is ever
+        evaluated is only known at evaluation time. A guard that fails to
+        type-check for a combination SHALL skip fields of that combination,
+        as a guard that errors does. A field-level rule the record type
+        offers no field at all (for example, because no field carries any of
+        its tags) SHALL compile, provided its expressions parse, and SHALL
+        never produce an outcome.
 
         The engine SHALL additionally allow a single rule to be compiled on
         its own against a record type, reporting success or the failure, so
@@ -267,6 +285,41 @@ deltas:
           then:
             - compilation fails
             - the reported error names the rule
+        - name: Guarded condition that fits only some field types is compiled
+          given:
+            - a record type with an evaluable `string` field `ssn` and an evaluable `int` field `age`
+            - a field-level rule with guard `typeName == 'STRING'` and condition `value.size() == 9`
+          when:
+            - a rule set is compiled from it against the record type
+          then:
+            - compilation succeeds
+        - name: Unguarded condition that does not fit an offered field type is rejected
+          given:
+            - a record type with an evaluable `string` field `ssn` and an evaluable `int` field `age`
+            - a field-level rule with no guard and condition `value.size() == 9`
+          when:
+            - a rule set is compiled from it against the record type
+          then:
+            - compilation fails
+            - the reported error names the rule
+        - name: Condition that fits no offered field type is rejected
+          given:
+            - a record type whose only evaluable field is the `int` field `age`
+            - a field-level rule with guard `name == 'age'` and condition `value.size() == 9`
+          when:
+            - a rule set is compiled from it against the record type
+          then:
+            - compilation fails
+            - the reported error names the rule
+        - name: Rule offered no field compiles
+          given:
+            - a record type in which no field carries the tag `PII`
+            - a field-level rule declaring the tag `PII` whose expressions parse
+          when:
+            - a rule set is compiled from it and a record is evaluated
+          then:
+            - compilation succeeds
+            - no finding and no error outcome is produced for that rule
         - name: A single rule is compiled on its own
           given:
             - one rule that compiles and one that does not
@@ -291,6 +344,8 @@ deltas:
         When evaluating a rule's condition expression against a record raises
         a runtime error, or yields a result that is not a boolean (possible
         only where the expression's static type is dynamic, or yields null),
+        or when a guard admits a field for which the rule's condition failed
+        to type-check at compilation,
         the engine SHALL record an error outcome attributed to that rule,
         distinguishable from a finding, and SHALL continue evaluating the
         remaining fields and rules. It SHALL NOT abort the evaluation of the
@@ -329,6 +384,15 @@ deltas:
           then:
             - an error outcome is reported, attributed to the erroring rule
             - a finding is still produced for the second rule
+        - name: A guard admits a field its condition does not fit
+          given:
+            - a field-level rule with guard `name != 'x'` and condition `value.size() == 9`
+            - a record with evaluable fields `ssn` (a `string` that violates the condition) and `age` (an `int`)
+          when:
+            - the record is evaluated against the rule set
+          then:
+            - an error outcome is reported for the rule on `age`, describing the type-check failure
+            - a finding is still produced for `ssn`
         - name: A condition yields null at runtime
           given:
             - a rule whose condition expression has a dynamic static type and evaluates to null for a record

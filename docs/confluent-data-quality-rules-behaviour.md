@@ -358,6 +358,15 @@ derived from the schema. A rule that references an undeclared field, or whose
 condition is not boolean, is rejected at compile time rather than failing per
 record. The adapter omits such a rule with a diagnostic and imports the rest.
 
+Because a guard can only be decided at evaluation time, a `CEL_FIELD` rule is
+type-checked once per distinct (value type, containing record type) among the
+fields it may be offered. A guarded rule whose condition fits only some of
+those types — Confluent's `typeName == 'STRING' ; value.size() > 3` pattern —
+still compiles; if its guard admits a field whose type the condition does not
+fit, that field yields an error outcome, matching what Confluent does at
+runtime. Only an unguarded rule, or one whose condition fits none of the
+types, is rejected at compile time.
+
 ---
 
 ## Summary of positions

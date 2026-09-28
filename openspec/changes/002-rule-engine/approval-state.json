@@ -34,6 +34,36 @@
       "approvedBy": "jony",
       "approvedAt": "2026-09-28T12:16:26Z",
       "notes": ""
+    },
+    {
+      "stage": "refine",
+      "status": "approved",
+      "designSkipped": false,
+      "artifacts": {
+        "proposal.md": "sha256:6766eaf2ccbc22f91174a4e5c75c757fa8d628f69d54ea1d01d7ba6bb1671999",
+        "specs/confluent-rule-import/spec.yaml": "sha256:bcb6c4c1b92a046dfdd7a3bde9ef8801bed360cb2ea217bb87f5b8ac1d965c75",
+        "specs/rule-evaluation/spec.yaml": "sha256:6db135087c8b7043790071812e1c41cc19b91df305d5572e9b9d6abdc09afe69"
+      },
+      "constitutionHash": "sha256:72114b2d18709fa3422f3416027654ee3bdbf74cda1ad579b223ebab758c63fb",
+      "deviationConstitutionHash": null,
+      "deviationRef": null,
+      "approvedBy": "jony",
+      "approvedAt": "2026-09-28T15:31:33Z",
+      "notes": ""
+    },
+    {
+      "stage": "design",
+      "status": "approved",
+      "designSkipped": false,
+      "artifacts": {
+        "design.md": "sha256:8f503c8a6b19badb9cff9db3a243976039cba7c73453abf6198d80b1996c6386"
+      },
+      "constitutionHash": "sha256:72114b2d18709fa3422f3416027654ee3bdbf74cda1ad579b223ebab758c63fb",
+      "deviationConstitutionHash": "sha256:72114b2d18709fa3422f3416027654ee3bdbf74cda1ad579b223ebab758c63fb",
+      "deviationRef": "deviation.json",
+      "approvedBy": "jony",
+      "approvedAt": "2026-09-28T15:34:25Z",
+      "notes": ""
     }
   ]
 }
