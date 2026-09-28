@@ -1,0 +1,622 @@
+# Plan for 002-rule-engine. Components: design.md "Components & Interfaces".
+# Every spec scenario maps to exactly one criterion; check = the repo standard command.
+schemaVersion: 0.1.0
+milestones:
+  - number: 1
+    slug: build-and-model
+    goal: Gradle build, two modules, the engine domain model, test fixtures and ArchUnit layer tests
+    deliverables:
+      create:
+        - settings.gradle.kts — root project `kafka-dq`; includes `:engine` and `:confluent-rules`; applies
+          the `org.gradle.toolchains.foojay-resolver-convention` plugin so a missing Java 21 JDK is downloaded
+        - 'build.gradle.kts — shared config for both subprojects: `java` plugin, Java 21 toolchain, JUnit
+          Platform on `test`, mavenCentral'
+        - 'gradle/libs.versions.toml — version catalog: dev.cel:cel (>= 0.14.0), com.fasterxml.jackson.core:jackson-databind,
+          JUnit 5 (junit-bom + jupiter), AssertJ, ArchUnit (archunit-junit5); latest stable versions at
+          implementation time'
+        - gradle/wrapper/gradle-wrapper.properties, gradle/wrapper/gradle-wrapper.jar, gradlew, gradlew.bat
+          — Gradle wrapper (generate with `gradle wrapper`)
+        - engine/build.gradle.kts — `java-library` + `java-test-fixtures`; implementation dependency on
+          dev.cel only; test deps JUnit 5, AssertJ, ArchUnit; testFixtures depend on nothing but the engine
+        - confluent-rules/build.gradle.kts — `java-library`; implementation(project(":engine")), jackson-databind;
+          test deps JUnit 5, AssertJ, ArchUnit, testImplementation(testFixtures(project(":engine")))
+        - .gitignore — Gradle and IDE output (.gradle/, build/, .idea/, *.iml, out/)
+        - 'engine/src/main/java/io/kentra/kafkadq/engine/domain/model/RecordType.java — record `RecordType(String
+          name, List<FieldType> fields)`: record shape, ordered fields; name is opaque'
+        - engine/src/main/java/io/kentra/kafkadq/engine/domain/model/FieldType.java — record `FieldType(String
+          name, String fullName, String typeName, Set<String> tags, ValueType type, boolean nullable,
+          boolean evaluable)`; fullName and typeName are opaque strings
+        - engine/src/main/java/io/kentra/kafkadq/engine/domain/model/ValueType.java — sealed interface
+          with records `Primitive(PrimitiveKind kind)`, `Record(RecordType type)`, `ListOf(ValueType element)`,
+          `MapOf(ValueType value)` (map keys are strings)
+        - engine/src/main/java/io/kentra/kafkadq/engine/domain/model/PrimitiveKind.java — enum `BOOL,
+          INT, DOUBLE, STRING, BYTES`
+        - engine/src/main/java/io/kentra/kafkadq/engine/domain/model/RecordValue.java — interface `Object
+          get(String fieldName)`; returns Boolean/Long/Double/String/byte[], a nested RecordValue, a List
+          or a Map (String keys), or null
+        - engine/src/main/java/io/kentra/kafkadq/engine/domain/model/Rule.java — sealed interface; records
+          `RecordRule(String name, Optional<String> guard, String condition, boolean disabled, RuleMetadata
+          metadata)` and `FieldRule(String name, Optional<String> guard, String condition, Set<String>
+          selectorTags, boolean disabled, RuleMetadata metadata)`
+        - 'engine/src/main/java/io/kentra/kafkadq/engine/domain/model/RuleMetadata.java — record of opaque
+          strings/collections: `doc`, `mode`, `tags` (Set<String>), `params` (Map<String,String>), `onFailure`,
+          `onSuccess`, `failureMessage`; nullable members allowed; never interpreted by the engine'
+        - engine/src/main/java/io/kentra/kafkadq/engine/domain/model/Finding.java — record `Finding(String
+          ruleName, RuleMetadata metadata, Optional<String> fieldFullName)`
+        - engine/src/main/java/io/kentra/kafkadq/engine/domain/model/ErrorOutcome.java — record `ErrorOutcome(String
+          ruleName, RuleMetadata metadata, Optional<String> fieldFullName, String reason)`
+        - engine/src/main/java/io/kentra/kafkadq/engine/domain/model/EvaluationResult.java — record `EvaluationResult(List<Finding>
+          findings, List<ErrorOutcome> errors)`
+        - engine/src/testFixtures/java/io/kentra/kafkadq/engine/domain/fake/MapRecordValue.java — `RecordValue`
+          backed by a `Map<String,Object>`; static factory `MapRecordValue.of(Object... keysAndValues)`
+        - 'engine/src/testFixtures/java/io/kentra/kafkadq/engine/domain/fake/RecordTypes.java — static
+          helpers to build record types in tests: `record(name, FieldType...)`, `field(name, fullName,
+          typeName, ValueType)`, `.tagged(...)`, `.nullable()`, `.notEvaluable()` (or equivalent builder
+          methods), `string()`, `integer()`, `list(..)`, `map(..)`, `nested(RecordType)`'
+      test:
+        - engine/src/test/java/io/kentra/kafkadq/engine/ArchitectureTest.java — ArchUnit rules for the
+          engine module
+        - confluent-rules/src/test/java/io/kentra/kafkadq/confluent/ArchitectureTest.java — ArchUnit rules
+          for the adapter module
+    contract:
+      check: ./gradlew clean check
+      criteria:
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/ArchitectureTest.java::modelDependsOnlyOnJdk
+          given: the engine main classes
+          when: ArchUnit checks classes in `io.kentra.kafkadq.engine.domain.model..`
+          then: they depend only on `java..` and on `..domain.model..` itself
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/ArchitectureTest.java::logicDependsOnlyOnJdkAndModel
+          given: the engine main classes
+          when: ArchUnit checks classes in `..domain.logic..` excluding `..domain.logic.cel..`
+          then: they depend only on `java..` and `io.kentra.kafkadq.engine..`
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/ArchitectureTest.java::celPackageUsesOnlyWhitelistedLibraries
+          given: the engine main classes
+          when: ArchUnit checks classes in `..domain.logic.cel..`
+          then: they depend only on `java..`, `io.kentra.kafkadq.engine..`, `dev.cel..`, `com.google.common..`
+            and `com.google.protobuf..` — any further package CEL forces must be added to this whitelist
+            explicitly, nowhere else
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/ArchitectureTest.java::noKafkaSpringOrJackson
+          given: the engine main classes
+          when: ArchUnit checks all of `io.kentra.kafkadq.engine..`
+          then: no class depends on `org.apache.kafka..`, `org.springframework..` or `com.fasterxml..`
+        - name: confluent-rules/src/test/java/io/kentra/kafkadq/confluent/ArchitectureTest.java::doesNotReachIntoCel
+          given: the adapter main classes
+          when: ArchUnit checks all of `io.kentra.kafkadq.confluent..`
+          then: no class depends on `io.kentra.kafkadq.engine.domain.logic.cel..` or `dev.cel..`
+      paths:
+        - settings.gradle.kts
+        - build.gradle.kts
+        - gradle/**
+        - gradlew
+        - gradlew.bat
+        - .gitignore
+        - engine/build.gradle.kts
+        - confluent-rules/build.gradle.kts
+        - engine/src/main/java/io/kentra/kafkadq/engine/domain/model/**
+        - engine/src/testFixtures/**
+        - engine/src/test/java/io/kentra/kafkadq/engine/ArchitectureTest.java
+        - confluent-rules/src/test/java/io/kentra/kafkadq/confluent/ArchitectureTest.java
+    steps:
+      - '[ ] generate the Gradle wrapper and write settings, root build, version catalog and both module
+        builds'
+      - '[ ] add .gitignore'
+      - '[ ] write the domain model records/interfaces in engine domain.model'
+      - '[ ] write the test fixtures in engine/src/testFixtures'
+      - '[ ] write both ArchitectureTest classes; use `.allowEmptyShould(true)` on rules whose packages
+        have no classes yet (logic, cel, adapter)'
+      - '[ ] run `./gradlew clean check` green'
+  - number: 2
+    slug: record-level-rules
+    goal: Compile and evaluate record-level rules through CEL struct types — proves the cel-java StructType
+      + CelValueProvider approach first
+    deliverables:
+      create:
+        - 'engine/src/main/java/io/kentra/kafkadq/engine/domain/logic/RuleSet.java — immutable, thread-safe
+          compiled rule set: `static RuleSet compile(RecordType, List<Rule>)` (throws RuleCompilationException
+          listing every rejected rule), `static RuleSet of(RecordType, List<CompiledRule>)`, `EvaluationResult
+          evaluate(RecordValue)`; skips disabled rules; evaluates every rule (never stops early); outcomes
+          in rule order'
+        - 'engine/src/main/java/io/kentra/kafkadq/engine/domain/logic/RuleCompiler.java — `static RuleCompilation
+          compile(RecordType, Rule)`: per-rule compile seam; in this milestone handles RecordRule (FieldRule
+          support arrives in milestone 3 — until then return Rejected("field-level rules not yet supported"))'
+        - 'engine/src/main/java/io/kentra/kafkadq/engine/domain/logic/RuleCompilation.java — sealed interface:
+          `Compiled(CompiledRule rule)`, `Rejected(Rule rule, String reason)`'
+        - engine/src/main/java/io/kentra/kafkadq/engine/domain/logic/CompiledRule.java — a rule plus its
+          compiled programs; evaluates a record (and in milestone 3 a field); no dev.cel type in its public
+          signature
+        - engine/src/main/java/io/kentra/kafkadq/engine/domain/logic/RuleCompilationException.java — unchecked;
+          carries `List<RuleCompilation.Rejected>`; message names every rejected rule and its reason
+        - 'engine/src/main/java/io/kentra/kafkadq/engine/domain/logic/cel/CelTypes.java — maps RecordType/ValueType
+          to CEL types: each RecordType becomes a cel-java `StructType` with a field resolver, registered
+          under a synthetic internal name (e.g. `kdq.T0`, `kdq.T1`) so opaque record names never need
+          to be CEL identifiers; primitives map BOOL→bool, INT→int, DOUBLE→double, STRING→string, BYTES→bytes;
+          ListOf→list(T), MapOf→map(string,T)'
+        - engine/src/main/java/io/kentra/kafkadq/engine/domain/logic/cel/RecordValueProvider.java — `CelValueProvider`
+          exposing a RecordValue as a CEL struct value of its record type (field selection delegates to
+          RecordValue.get; nested RecordValue → nested struct value; null stays null)
+        - 'engine/src/main/java/io/kentra/kafkadq/engine/domain/logic/cel/CelExpressionCompiler.java —
+          builds a CEL compiler/runtime environment per binding set (for record rules: variable `message`
+          of the root struct type); compiles an expression and returns either a program or the parse/type-check
+          error text; checks the condition''s static type is bool (or dyn)'
+      modify:
+        - engine/src/testFixtures/java/io/kentra/kafkadq/engine/domain/fake/RecordTypes.java — add helpers
+          if the scenarios need them
+      test:
+        - engine/src/test/java/io/kentra/kafkadq/engine/domain/RecordLevelRulesTest.java
+        - engine/src/test/java/io/kentra/kafkadq/engine/domain/RuleSetEvaluationTest.java
+        - engine/src/test/java/io/kentra/kafkadq/engine/domain/RuleCompilationTest.java
+        - engine/src/test/java/io/kentra/kafkadq/engine/domain/ErrorContainmentTest.java
+        - 'engine/src/test/java/io/kentra/kafkadq/engine/domain/logic/cel/CelTypesTest.java — tier-1:
+          one test per ValueType branch'
+    contract:
+      check: ./gradlew clean check
+      criteria:
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/RecordLevelRulesTest.java::ruleSetCompiledAgainstARecordType
+          given: a record type declaring the fields `ssn` and `age`; rules whose expressions are valid
+            against that record type
+          when: a rule set is compiled from those rules against the record type
+          then: compilation succeeds; the rule set evaluates record values of that record type
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/RecordLevelRulesTest.java::conditionHolds
+          given: a rule set containing one record-level condition on a record field; a record that satisfies
+            the condition
+          when: the record is evaluated against the rule set
+          then: no finding is produced
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/RecordLevelRulesTest.java::conditionIsViolated
+          given: a rule set containing one record-level condition on a record field; a record that does
+            not satisfy the condition
+          when: the record is evaluated against the rule set
+          then: exactly one finding is produced; the finding names the violated rule; the finding carries
+            no field name
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/RecordLevelRulesTest.java::guardExcludesTheRecord
+          given: a record-level rule whose guard evaluates to false for a record; that record does not
+            satisfy the rule's condition
+          when: the record is evaluated against the rule set
+          then: no finding is produced for that rule; no error is reported
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/RuleSetEvaluationTest.java::twoRulesAreBothViolated
+          given: a rule set containing two enabled rules; a record that violates both
+          when: the record is evaluated against the rule set
+          then: two findings are produced; each names the rule that produced it
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/RuleSetEvaluationTest.java::emptyRuleSet
+          given: a rule set containing no rules
+          when: a record is evaluated against the rule set
+          then: no finding is produced; no error is reported
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/RuleSetEvaluationTest.java::disabledRuleThatWouldBeViolated
+          given: a rule set containing one disabled rule and one enabled rule; a record that violates
+            both
+          when: the record is evaluated against the rule set
+          then: exactly one finding is produced; the finding names the enabled rule
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/RuleCompilationTest.java::malformedExpressionIsRejectedAtCompilation
+          given: a rule whose expression is not a valid CEL expression
+          when: a rule set is compiled from it
+          then: compilation fails; the reported error names the offending rule and describes the failure;
+            no record evaluation takes place
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/RuleCompilationTest.java::expressionReferencingAnUndeclaredFieldIsRejected
+          given: a record type that does not declare a field `email`; a record-level rule whose condition
+            reads `message.email`
+          when: a rule set is compiled from it against the record type
+          then: compilation fails; the reported error names the rule
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/RuleCompilationTest.java::conditionThatIsNotBooleanIsRejected
+          given: a rule whose condition expression type-checks to a string
+          when: a rule set is compiled from it
+          then: compilation fails; the reported error names the rule
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/RuleCompilationTest.java::aSingleRuleIsCompiledOnItsOwn
+          given: one rule that compiles and one that does not
+          when: each rule is compiled on its own against the record type
+          then: the first is reported as compiled; the second is reported as failed, with the failure
+            described
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/RuleCompilationTest.java::validRuleSetIsCompiled
+          given: rules whose expressions are all valid against the record type
+          when: a rule set is compiled from them
+          then: compilation succeeds; the rule set is ready to evaluate records
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/ErrorContainmentTest.java::aConditionRaisesARuntimeError
+          given: a rule set containing a rule whose condition expression errors at runtime for the given
+            record; a second enabled rule the record violates
+          when: the record is evaluated against the rule set
+          then: an error outcome is reported, attributed to the erroring rule; a finding is still produced
+            for the second rule
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/ErrorContainmentTest.java::aConditionYieldsNullAtRuntime
+          given: a rule whose condition expression has a dynamic static type and evaluates to null for
+            a record
+          when: the record is evaluated against the rule set
+          then: an error outcome is reported for that rule; the outcome is distinguishable from a finding
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/RuleSetEvaluationTest.java::findingCarriesRuleIdentityAndMetadata
+          given: a rule declaring a name, documentation text, tags, parameters and a failure disposition;
+            a record that violates it
+          when: the record is evaluated against the rule set
+          then: the finding names the rule; the finding exposes the rule's documentation, tags, parameters
+            and failure disposition unchanged
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/logic/cel/CelTypesTest.java::mapsEveryValueTypeBranch
+          given: each ValueType variant (every PrimitiveKind, Record, ListOf, MapOf)
+          when: it is mapped to a CEL type
+          then: the expected CEL type is produced, one focused test per branch
+      paths:
+        - engine/src/main/java/io/kentra/kafkadq/engine/domain/logic/**
+        - engine/src/test/java/io/kentra/kafkadq/engine/domain/**
+        - engine/src/testFixtures/**
+    steps:
+      - '[ ] spike first: a RecordType with one string field compiled to a StructType, `message.ssn ==
+        ''x''` compiled and evaluated against a MapRecordValue via RecordValueProvider — if cel-java cannot
+        do this, STOP and report (design fallback: expose records as CEL maps)'
+      - '[ ] CelTypes (+ nested records), RecordValueProvider, CelExpressionCompiler'
+      - '[ ] RuleCompilation, CompiledRule, RuleCompiler (record rules), RuleCompilationException, RuleSet'
+      - '[ ] guard semantics for record rules: guard error or non-true result → rule skipped silently;
+        condition runtime error or null/non-boolean result → ErrorOutcome, evaluation continues'
+      - '[ ] scenario tests (tier 2) using MapRecordValue/RecordTypes; for the null scenario use a nullable
+        field read through `dyn(...)` so the condition''s static type is dyn'
+      - '[ ] `./gradlew clean check` green'
+  - number: 3
+    slug: field-level-rules
+    goal: 'Field-level rules: traversal, tag filter, per-(value type, containing record) compilation with
+      held-back type errors'
+    deliverables:
+      create:
+        - 'engine/src/main/java/io/kentra/kafkadq/engine/domain/logic/FieldWalker.java — walks a RecordValue
+          following its RecordType in declaration order: recurses into nested records (never offered themselves),
+          recurses element-by-element into lists/maps of records, offers each evaluable field with its
+          value and its directly containing RecordValue + RecordType; a list/map of primitives is offered
+          whole as the value'
+      modify:
+        - 'engine/src/main/java/io/kentra/kafkadq/engine/domain/logic/RuleCompiler.java — FieldRule support:
+          apply the tag filter (rule offered only fields carrying at least one of its selectorTags; no
+          tags = every evaluable field); collect distinct (value type, containing record type) pairs among
+          offered fields; compile guard and condition per pair; reject on parse failure, on an unguarded
+          condition failing for any pair, or on guard or condition failing for every pair; a rule offered
+          no field compiles (if its expressions parse) and never fires'
+        - 'engine/src/main/java/io/kentra/kafkadq/engine/domain/logic/CompiledRule.java — per-pair map
+          of program-or-held-back-type-error; field evaluation: tag filter, then guard (error/non-true
+          → skip silently; guard failed to type-check for the pair → skip), then condition (false → Finding
+          with the field''s fullName; runtime error, null/non-boolean, or held-back type error → ErrorOutcome
+          with the field''s fullName); continues after each outcome'
+        - 'engine/src/main/java/io/kentra/kafkadq/engine/domain/logic/cel/CelExpressionCompiler.java —
+          field binding set: `name`, `fullName`, `typeName` (string), `tags` (list(string)), `value` (the
+          field''s CEL type), `message` (the containing record''s struct type)'
+        - engine/src/main/java/io/kentra/kafkadq/engine/domain/logic/RuleSet.java — field rules evaluated
+          over FieldWalker output
+        - engine/src/testFixtures/java/io/kentra/kafkadq/engine/domain/fake/RecordTypes.java — add helpers
+          if needed
+      test:
+        - engine/src/test/java/io/kentra/kafkadq/engine/domain/FieldLevelRulesTest.java
+        - engine/src/test/java/io/kentra/kafkadq/engine/domain/TagSelectionTest.java
+        - engine/src/test/java/io/kentra/kafkadq/engine/domain/FieldRuleCompilationTest.java
+        - engine/src/test/java/io/kentra/kafkadq/engine/domain/FieldErrorContainmentTest.java
+        - 'engine/src/test/java/io/kentra/kafkadq/engine/domain/logic/FieldWalkerTest.java — tier-1: one
+          test per traversal branch'
+    contract:
+      check: ./gradlew clean check
+      criteria:
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/FieldLevelRulesTest.java::fullNameIsReportedAsDeclared
+          given: a record type declaring an evaluable field whose full name is `com.acme.Address.zip`;
+            a field-level rule the field's value violates
+          when: a record value is evaluated against the rule set
+          then: the finding carries the full name `com.acme.Address.zip` unchanged
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/FieldLevelRulesTest.java::ruleWithoutAGuardIsEvaluatedForEveryFieldOffered
+          given: a field-level rule declaring a condition and no guard; a record with two evaluable fields,
+            one of which violates the condition
+          when: the record is evaluated against the rule set
+          then: the condition is evaluated for both fields; exactly one finding is produced, for the violating
+            field — prove "evaluated for both" by a parameterized case in which each field in turn is
+            the violating one
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/FieldLevelRulesTest.java::guardSelectsASubsetOfFields
+          given: a record with evaluable fields `ssn` and `age`; a field-level rule whose guard selects
+            fields named `ssn`; the record's `ssn` value does not satisfy the rule's condition; the record's
+            `age` value would not satisfy the rule's condition either
+          when: the record is evaluated against the rule set
+          then: exactly one finding is produced; the finding identifies the field `ssn`
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/FieldLevelRulesTest.java::guardSelectsNoField
+          given: a record with no evaluable field the rule's guard selects
+          when: the record is evaluated against the rule set
+          then: no finding is produced; no error is reported
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/FieldLevelRulesTest.java::severalSelectedFieldsViolateTheCondition
+          given: a record with two evaluable fields the rule's guard selects; neither field's value satisfies
+            the rule's condition
+          when: the record is evaluated against the rule set
+          then: two findings are produced; each finding identifies the field it was produced for
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/FieldLevelRulesTest.java::fieldInANestedRecordBindsItsContainingRecord
+          given: a record whose nested record `address` contains an evaluable field `zip`; a field-level
+            rule whose condition compares `value` against a sibling field of `message`; the `zip` value
+            violates that condition
+          when: the record is evaluated against the rule set
+          then: '`message` is bound to the `address` record while `zip` is evaluated; a finding is produced
+            carrying the full name the record type declares for `zip`'
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/TagSelectionTest.java::taggedFieldIsEvaluated
+          given: a field-level rule declaring the tag `PII`; a record whose field `ssn` carries the tag
+            `PII` and violates the rule's condition
+          when: the record is evaluated against the rule set
+          then: a finding is produced for the field `ssn`
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/TagSelectionTest.java::untaggedFieldIsSkippedDespiteAMatchingGuard
+          given: a field-level rule declaring the tag `PII`; a record whose field `note` carries no tag,
+            matches the rule's guard, and violates the rule's condition
+          when: the record is evaluated against the rule set
+          then: no finding is produced for the field `note`
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/TagSelectionTest.java::anyOneDeclaredTagSuffices
+          given: a field-level rule declaring the tags `PII` and `SENSITIVE`; a record whose field `iban`
+            carries only the tag `SENSITIVE` and violates the rule's condition
+          when: the record is evaluated against the rule set
+          then: a finding is produced for the field `iban`
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/FieldRuleCompilationTest.java::guardedConditionThatFitsOnlySomeFieldTypesIsCompiled
+          given: a record type with an evaluable `string` field `ssn` and an evaluable `int` field `age`;
+            a field-level rule with guard `typeName == 'STRING'` and condition `value.size() == 9`
+          when: a rule set is compiled from it against the record type
+          then: compilation succeeds
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/FieldRuleCompilationTest.java::unguardedConditionThatDoesNotFitAnOfferedFieldTypeIsRejected
+          given: a record type with an evaluable `string` field `ssn` and an evaluable `int` field `age`;
+            a field-level rule with no guard and condition `value.size() == 9`
+          when: a rule set is compiled from it against the record type
+          then: compilation fails; the reported error names the rule
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/FieldRuleCompilationTest.java::conditionThatFitsNoOfferedFieldTypeIsRejected
+          given: a record type whose only evaluable field is the `int` field `age`; a field-level rule
+            with guard `name == 'age'` and condition `value.size() == 9`
+          when: a rule set is compiled from it against the record type
+          then: compilation fails; the reported error names the rule
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/FieldRuleCompilationTest.java::ruleOfferedNoFieldCompiles
+          given: a record type in which no field carries the tag `PII`; a field-level rule declaring the
+            tag `PII` whose expressions parse
+          when: a rule set is compiled from it and a record is evaluated
+          then: compilation succeeds; no finding and no error outcome is produced for that rule
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/FieldErrorContainmentTest.java::aGuardRaisesARuntimeError
+          given: a field-level rule whose guard errors at runtime for one field of the record; a second
+            field for which the guard succeeds and the condition is violated
+          when: the record is evaluated against the rule set
+          then: no error outcome is reported for the field whose guard errored; no finding is produced
+            for that field; a finding is still produced for the second field
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/FieldErrorContainmentTest.java::aGuardYieldsANonBooleanResult
+          given: a field-level rule whose guard evaluates to a non-boolean value for a field
+          when: the record is evaluated against the rule set
+          then: that field is skipped; no error outcome is reported
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/FieldErrorContainmentTest.java::aGuardAdmitsAFieldItsConditionDoesNotFit
+          given: a field-level rule with guard `name != 'x'` and condition `value.size() == 9`; a record
+            with evaluable fields `ssn` (a `string` that violates the condition) and `age` (an `int`)
+          when: the record is evaluated against the rule set
+          then: an error outcome is reported for the rule on `age`, describing the type-check failure;
+            a finding is still produced for `ssn`
+        - name: engine/src/test/java/io/kentra/kafkadq/engine/domain/logic/FieldWalkerTest.java::coversEveryTraversalBranch
+          given: 'record types exercising: a primitive evaluable field, a non-evaluable field, a nested
+            record, a list of records, a map of records, a list of primitives'
+          when: the walker traverses a matching value
+          then: 'each branch has a focused test: evaluable fields offered in declaration order with their
+            containing record; nested/collection records recursed; non-evaluable fields and records themselves
+            never offered; a list of primitives offered whole'
+      paths:
+        - engine/src/main/java/io/kentra/kafkadq/engine/domain/logic/**
+        - engine/src/test/java/io/kentra/kafkadq/engine/domain/**
+        - engine/src/testFixtures/**
+    steps:
+      - '[ ] FieldWalker + FieldWalkerTest'
+      - '[ ] field binding set in CelExpressionCompiler'
+      - '[ ] per-pair compilation and rejection rules in RuleCompiler'
+      - '[ ] field evaluation in CompiledRule/RuleSet'
+      - '[ ] scenario tests (tier 2); `typeName` values in fixtures are the opaque strings the scenarios
+        use (e.g. `STRING`)'
+      - '[ ] `./gradlew clean check` green'
+  - number: 4
+    slug: confluent-import-mapping
+    goal: 'Confluent adapter: parse the registry payload and map CEL / CEL_FIELD domain rules to engine
+      rules with their metadata'
+    deliverables:
+      create:
+        - 'confluent-rules/src/main/java/io/kentra/kafkadq/confluent/ConfluentRuleImporter.java — `ImportResult
+          importRules(String payloadJson, RecordType recordType)`: parses the payload (`ruleSet` and `metadata`;
+          `schema` ignored), maps each domainRules entry via RuleMapper, compiles each mapped rule with
+          `RuleCompiler.compile` and assembles `RuleSet.of(...)`; never contacts a registry'
+        - confluent-rules/src/main/java/io/kentra/kafkadq/confluent/ImportResult.java — record `ImportResult(RuleSet
+          ruleSet, List<Diagnostic> diagnostics)`
+        - confluent-rules/src/main/java/io/kentra/kafkadq/confluent/Diagnostic.java — record `Diagnostic(Optional<String>
+          ruleName, String source, String reason)`; source is the ruleSet list (`domainRules`, `migrationRules`,
+          `encodingRules`) or `ruleSet`
+        - 'confluent-rules/src/main/java/io/kentra/kafkadq/confluent/dto/SchemaPayloadDto.java, confluent-rules/src/main/java/io/kentra/kafkadq/confluent/dto/RuleSetDto.java,
+          confluent-rules/src/main/java/io/kentra/kafkadq/confluent/dto/RuleDto.java, confluent-rules/src/main/java/io/kentra/kafkadq/confluent/dto/MetadataDto.java
+          — Jackson DTOs for the payload; unknown properties ignored; RuleDto: name, doc, kind, mode,
+          type, tags, params, expr, onSuccess, onFailure, disabled; RuleSetDto: domainRules, migrationRules,
+          encodingRules, enableAt; MetadataDto: tags, properties'
+        - 'confluent-rules/src/main/java/io/kentra/kafkadq/confluent/RuleMapper.java — RuleDto (+ metadata
+          properties) → engine Rule: type CEL → RecordRule, CEL_FIELD → FieldRule (selectorTags = rule
+          tags); guard split via GuardSplitter; RuleMetadata: doc, mode (absent → `WRITEREAD`), tags,
+          params, onFailure (absent → `ERROR`), onSuccess (absent → `NONE`), failureMessage (`doc`, else
+          `Expr failed: ''<expr>''`); comma-separated action pairs carried through unchanged'
+        - confluent-rules/src/main/java/io/kentra/kafkadq/confluent/GuardSplitter.java — splits `expr`
+          at the first `;` into guard/condition; blank guard or no `;` → unguarded; skip splitting when
+          `cel.ignore.guard.separator` is `true` in the rule params, else in metadata.properties
+      test:
+        - confluent-rules/src/test/java/io/kentra/kafkadq/confluent/ImportMappingTest.java
+        - confluent-rules/src/test/java/io/kentra/kafkadq/confluent/MetadataPreservationTest.java
+        - confluent-rules/src/test/java/io/kentra/kafkadq/confluent/GuardSplitterTest.java — tier-1
+        - confluent-rules/src/test/java/io/kentra/kafkadq/confluent/RuleMapperTest.java — tier-1 (every
+          mapper gets a test)
+    contract:
+      check: ./gradlew clean check
+      criteria:
+        - name: confluent-rules/src/test/java/io/kentra/kafkadq/confluent/ImportMappingTest.java::twoSupportedDomainRules
+          given: a ruleSet whose `domainRules` holds two supported rules
+          when: the ruleSet is imported
+          then: two engine rules are produced; each engine rule corresponds to one `domainRules` entry
+        - name: confluent-rules/src/test/java/io/kentra/kafkadq/confluent/ImportMappingTest.java::absentOrEmptyRuleSet
+          given: a schema carrying no `ruleSet`, or a `ruleSet` with no `domainRules`
+          when: the ruleSet is imported
+          then: an empty set of engine rules is produced; no error is reported
+        - name: confluent-rules/src/test/java/io/kentra/kafkadq/confluent/ImportMappingTest.java::aCELRuleBecomesARecordLevelCondition
+          given: a domain rule of `kind` `CONDITION` and `type` `CEL` whose `expr` contains no `;`
+          when: the ruleSet is imported
+          then: a record-level condition rule is produced; its condition is the source rule's `expr`;
+            it declares no guard
+        - name: confluent-rules/src/test/java/io/kentra/kafkadq/confluent/ImportMappingTest.java::aCELRuleWithAGuard
+          given: a domain rule of `type` `CEL` whose `expr` contains a `;`
+          when: the ruleSet is imported
+          then: a record-level condition rule is produced; its guard is the text before the first `;`;
+            its condition is the text after the first `;`
+        - name: confluent-rules/src/test/java/io/kentra/kafkadq/confluent/ImportMappingTest.java::aCELFIELDRuleBecomesAGuardedFieldLevelCondition
+          given: a domain rule of `kind` `CONDITION` and `type` `CEL_FIELD` whose `expr` contains a `;`
+            separator
+          when: the ruleSet is imported
+          then: a field-level condition rule is produced; its guard is the text before the first `;`;
+            its condition is the text after the first `;`
+        - name: confluent-rules/src/test/java/io/kentra/kafkadq/confluent/ImportMappingTest.java::aCELFIELDRuleWithoutASeparatorIsUnguarded
+          given: a domain rule of `type` `CEL_FIELD` whose `expr` contains no `;`
+          when: the ruleSet is imported
+          then: a field-level condition rule is produced; its condition is the whole `expr`; it declares
+            no guard; no diagnostic is reported
+        - name: confluent-rules/src/test/java/io/kentra/kafkadq/confluent/ImportMappingTest.java::aBlankGuardMeansNoGuard
+          given: a domain rule of `type` `CEL_FIELD` whose `expr` begins with `;`
+          when: the ruleSet is imported
+          then: a field-level condition rule is produced; its condition is the text after the `;`; it
+            declares no guard
+        - name: confluent-rules/src/test/java/io/kentra/kafkadq/confluent/ImportMappingTest.java::theRuleOptsOutOfGuardParsing
+          given: a domain rule whose `params` set `cel.ignore.guard.separator` to `true`; that rule's
+            `expr` contains a `;` inside a string literal
+          when: the ruleSet is imported
+          then: its condition is the whole `expr`, unsplit; it declares no guard
+        - name: confluent-rules/src/test/java/io/kentra/kafkadq/confluent/ImportMappingTest.java::theSchemaOptsOutOfGuardParsing
+          given: a schema whose `metadata.properties` set `cel.ignore.guard.separator` to `true`; a domain
+            rule declaring no such parameter, whose `expr` contains a `;`
+          when: the ruleSet is imported
+          then: its condition is the whole `expr`, unsplit; it declares no guard
+        - name: confluent-rules/src/test/java/io/kentra/kafkadq/confluent/MetadataPreservationTest.java::declaredMetadataIsCarriedThrough
+          given: a domain rule declaring `name`, `doc`, `mode`, `tags`, `params`, `onSuccess` and `onFailure`
+          when: the ruleSet is imported
+          then: the engine rule exposes each of those values unchanged
+        - name: confluent-rules/src/test/java/io/kentra/kafkadq/confluent/MetadataPreservationTest.java::omittedDispositionsTakeTheirConfluentDefaults
+          given: a domain rule declaring neither `onSuccess` nor `onFailure`
+          when: the ruleSet is imported
+          then: the engine rule's failure disposition is `ERROR`; the engine rule's success disposition
+            is `NONE`
+        - name: confluent-rules/src/test/java/io/kentra/kafkadq/confluent/MetadataPreservationTest.java::failureMessageFallsBackToTheExpression
+          given: a domain rule declaring no `doc`, whose `expr` is `size(message.ssn) == 9`
+          when: the ruleSet is imported
+          then: 'the engine rule''s failure message is `Expr failed: ''size(message.ssn) == 9''`'
+        - name: confluent-rules/src/test/java/io/kentra/kafkadq/confluent/GuardSplitterTest.java::coversEverySplitBranch
+          given: exprs with no `;`, with a `;`, starting with `;`, with several `;`, and with the opt-out
+            set in params / in metadata properties / in neither
+          when: each is split
+          then: 'each branch has a focused test: split at the first `;` only; blank guard → none; opt-out
+            (params first, then metadata) → whole expr, no guard'
+        - name: confluent-rules/src/test/java/io/kentra/kafkadq/confluent/RuleMapperTest.java::mapsEveryField
+          given: RuleDtos of type CEL and CEL_FIELD with all metadata present, and with mode/onFailure/onSuccess/doc
+            absent
+          when: each is mapped
+          then: the engine rule has the right variant, guard, condition, selector tags and every metadata
+            value, with defaults applied only when absent
+      paths:
+        - confluent-rules/src/**
+    steps:
+      - '[ ] DTOs + Jackson parsing in ConfluentRuleImporter'
+      - '[ ] GuardSplitter + test'
+      - '[ ] RuleMapper + test'
+      - '[ ] importer assembly via RuleCompiler/RuleSet.of'
+      - '[ ] scenario tests (tier 2) using the engine test fixtures (`testFixtures(project(":engine"))`)'
+      - '[ ] `./gradlew clean check` green'
+  - number: 5
+    slug: confluent-import-diagnostics
+    goal: 'Confluent adapter: filtering, unsupported rules and malformed input reported as diagnostics'
+    deliverables:
+      create:
+        - confluent-rules/src/main/java/io/kentra/kafkadq/confluent/ConfluentImportException.java — unchecked;
+          thrown when the payload is not well-formed JSON; wraps and describes the parse failure (Jackson
+          exception types never escape)
+        - 'confluent-rules/src/main/java/io/kentra/kafkadq/confluent/RuleNameValidator.java — Confluent
+          name rule: first character a letter or `_`; then letters, digits, `_`, `-`; at most 256 characters'
+      modify:
+        - 'confluent-rules/src/main/java/io/kentra/kafkadq/confluent/ConfluentRuleImporter.java — diagnostics
+          and filtering: migrationRules/encodingRules skipped with one diagnostic per entry naming its
+          list; domainRules modes WRITE/READ/WRITEREAD (absent = WRITEREAD) imported, any other mode skipped
+          with a diagnostic; enableAt `NONE` → no rules + one diagnostic, absent/`ALL` → normal, other
+          → import + diagnostic that the restriction was not applied; disabled rules not imported; kind
+          TRANSFORM or absent kind (defaults to TRANSFORM) → omitted + diagnostic; type other than CEL/CEL_FIELD
+          → omitted + diagnostic; CONDITION without expr → omitted + diagnostic; RuleCompilation.Rejected
+          → omitted + diagnostic with the compile failure; entry missing `name` or `type` → omitted +
+          diagnostic naming the missing field; invalid name → omitted + diagnostic; unparseable JSON →
+          ConfluentImportException'
+        - confluent-rules/src/main/java/io/kentra/kafkadq/confluent/RuleMapper.java — if needed for the
+          checks above
+      test:
+        - confluent-rules/src/test/java/io/kentra/kafkadq/confluent/RuleFilteringTest.java
+        - confluent-rules/src/test/java/io/kentra/kafkadq/confluent/UnsupportedRulesTest.java
+        - confluent-rules/src/test/java/io/kentra/kafkadq/confluent/MalformedInputTest.java
+        - confluent-rules/src/test/java/io/kentra/kafkadq/confluent/RuleNameValidatorTest.java — tier-1
+    contract:
+      check: ./gradlew clean check
+      criteria:
+        - name: confluent-rules/src/test/java/io/kentra/kafkadq/confluent/RuleFilteringTest.java::migrationAndEncodingRulesAreSkipped
+          given: a ruleSet holding one `migrationRules` entry, one `encodingRules` entry and one supported
+            domain rule
+          when: the ruleSet is imported
+          then: one engine rule is produced, for the domain rule; a diagnostic names each skipped entry
+            and the list it came from
+        - name: confluent-rules/src/test/java/io/kentra/kafkadq/confluent/RuleFilteringTest.java::allThreeDomainModesAreImported
+          given: a ruleSet whose `domainRules` holds one `WRITE`, one `READ` and one `WRITEREAD` rule
+          when: the ruleSet is imported
+          then: three engine rules are produced; each engine rule carries the mode declared on its source
+            rule
+        - name: confluent-rules/src/test/java/io/kentra/kafkadq/confluent/RuleFilteringTest.java::absentModeDefaultsToWRITEREAD
+          given: a supported domain rule declaring no `mode`
+          when: the ruleSet is imported
+          then: an engine rule is produced; its mode is `WRITEREAD`
+        - name: confluent-rules/src/test/java/io/kentra/kafkadq/confluent/RuleFilteringTest.java::migrationModeInsideDomainRulesIsSkipped
+          given: a `domainRules` entry whose `mode` is `UPGRADE`
+          when: the ruleSet is imported
+          then: no engine rule is produced for it; a diagnostic names the rule and its mode
+        - name: confluent-rules/src/test/java/io/kentra/kafkadq/confluent/RuleFilteringTest.java::enableatNONE
+          given: a ruleSet declaring `enableAt` `NONE` and holding two supported domain rules
+          when: the ruleSet is imported
+          then: no engine rule is produced; one diagnostic reports that the ruleSet is disabled
+        - name: confluent-rules/src/test/java/io/kentra/kafkadq/confluent/RuleFilteringTest.java::enableatNamesASpecificEnvironment
+          given: a ruleSet declaring an `enableAt` value other than `NONE` or `ALL`
+          when: the ruleSet is imported
+          then: its supported domain rules are imported; a diagnostic reports that the environment restriction
+            was not applied
+        - name: confluent-rules/src/test/java/io/kentra/kafkadq/confluent/UnsupportedRulesTest.java::aTransformRuleIsOmitted
+          given: a ruleSet holding one `kind` `TRANSFORM` rule and one supported condition rule
+          when: the ruleSet is imported
+          then: one engine rule is produced, for the condition rule; a diagnostic names the transform
+            rule and reports that transforms are unsupported
+        - name: confluent-rules/src/test/java/io/kentra/kafkadq/confluent/UnsupportedRulesTest.java::aRuleWithNoKindIsTreatedAsATransform
+          given: a domain rule of `type` `CEL` declaring no `kind`
+          when: the ruleSet is imported
+          then: no engine rule is produced for it; a diagnostic names the rule and reports that its kind
+            defaulted to `TRANSFORM`
+        - name: confluent-rules/src/test/java/io/kentra/kafkadq/confluent/UnsupportedRulesTest.java::anUnsupportedRuleTypeIsOmitted
+          given: a ruleSet holding one rule of `type` `JSONATA` and one supported condition rule
+          when: the ruleSet is imported
+          then: one engine rule is produced; a diagnostic names the omitted rule and its unsupported type
+        - name: confluent-rules/src/test/java/io/kentra/kafkadq/confluent/UnsupportedRulesTest.java::aConditionRuleWithoutAnExpressionIsOmitted
+          given: a `kind` `CONDITION` rule of `type` `CEL` declaring no `expr`
+          when: the ruleSet is imported
+          then: no engine rule is produced for it; a diagnostic names the rule and reports the missing
+            expression
+        - name: confluent-rules/src/test/java/io/kentra/kafkadq/confluent/UnsupportedRulesTest.java::anExpressionThatFailsToCompileIsOmitted
+          given: a ruleSet holding one rule whose `expr` does not compile against the supplied record
+            type and one supported condition rule
+          when: the ruleSet is imported
+          then: one engine rule is produced; a diagnostic names the omitted rule and describes the compilation
+            failure; the import does not fail
+        - name: confluent-rules/src/test/java/io/kentra/kafkadq/confluent/RuleFilteringTest.java::disabledRule
+          given: a ruleSet holding one rule with `disabled` true and one supported enabled rule
+          when: the ruleSet is imported
+          then: one engine rule is produced, for the enabled rule; no engine rule is produced for the
+            disabled rule
+        - name: confluent-rules/src/test/java/io/kentra/kafkadq/confluent/MalformedInputTest.java::unparseableDocument
+          given: a document that is not well-formed
+          when: the ruleSet is imported
+          then: the import fails; the reported error describes the parse failure
+        - name: confluent-rules/src/test/java/io/kentra/kafkadq/confluent/MalformedInputTest.java::ruleEntryMissingARequiredField
+          given: a ruleSet holding one rule with no `type` and one supported rule
+          when: the ruleSet is imported
+          then: one engine rule is produced; a diagnostic identifies the incomplete entry and the missing
+            field
+        - name: confluent-rules/src/test/java/io/kentra/kafkadq/confluent/MalformedInputTest.java::ruleEntryWithAnInvalidName
+          given: a ruleSet holding one rule named `1bad name` and one supported rule
+          when: the ruleSet is imported
+          then: one engine rule is produced; a diagnostic identifies the entry and reports the invalid
+            name
+        - name: confluent-rules/src/test/java/io/kentra/kafkadq/confluent/RuleNameValidatorTest.java::coversEveryNameBranch
+          given: 'names: starting with a letter, starting with `_`, starting with a digit, containing
+            a space, containing `-`, exactly 256 and 257 characters, empty'
+          when: each is validated
+          then: each branch has a focused test matching the Confluent name rule
+      paths:
+        - confluent-rules/src/**
+    steps:
+      - '[ ] ConfluentImportException + parse-failure path'
+      - '[ ] RuleNameValidator + test'
+      - '[ ] list/mode/enableAt/disabled filtering'
+      - '[ ] unsupported kind/type/missing expr/compile rejection diagnostics'
+      - '[ ] scenario tests (tier 2)'
+      - '[ ] `./gradlew clean check` green'

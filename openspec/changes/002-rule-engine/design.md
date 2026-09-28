@@ -177,8 +177,9 @@ errors or returns anything but `true` produces nothing.
 
 `Rule` is sealed: `RecordRule` and `FieldRule` (the latter adds selector
 tags). Both carry a name, an optional guard, a condition, a `disabled` flag
-and `RuleMetadata` — `doc`, `tags`, `params`, `onFailure`, `onSuccess`,
-`failureMessage`, all opaque to the engine. The adapter computes
+and `RuleMetadata` — `doc`, `mode`, `tags`, `params`, `onFailure`,
+`onSuccess`, `failureMessage`, all opaque to the engine (it never
+interprets `mode`; it carries it so outcomes stay attributable). The adapter computes
 `failureMessage` (`doc`, else `Expr failed: '<expr>'`) and splits the guard;
 the engine never sees Confluent's `;` syntax.
 
@@ -186,7 +187,11 @@ the engine never sees Confluent's `;` syntax.
 
 The adapter takes the registry schema payload as JSON (`ruleSet` and
 `metadata`; `schema` is ignored) plus a `RecordType`, and returns
-`ImportResult(RuleSet, List<Diagnostic>)`. Jackson databind parses into
+`ImportResult(RuleSet, List<Diagnostic>)`. A document that is not
+well-formed JSON fails the whole import with an unchecked
+`ConfluentImportException` wrapping the parse failure, so Jackson's
+exception types never reach callers; every other problem is a diagnostic.
+Jackson databind parses into
 kafka-dq's own DTOs — no Confluent artifacts (Confluent Community Licence vs
 ADR-0001/purpose/open-source). All Confluent defaults, guard splitting,
 the `cel.ignore.guard.separator` lookup, name validation, mode/kind
@@ -226,7 +231,8 @@ Tests (ADR-0001/testing/three-tier-tests):
   compilation, guard splitting, rule mapping, name validation);
 - tier 2 — every spec scenario driven against the real engine / real
   adapter, with record types and a map-backed `RecordValue` fake under
-  `src/test/java/**/domain/fake/`;
+  `engine/src/testFixtures/java/**/domain/fake/` (Gradle `java-test-fixtures`,
+  so the adapter's tests reuse them);
 - tier 3 — none: nothing here performs I/O, so there is nothing to put in a
   container.
 
@@ -237,14 +243,14 @@ Paths are relative to the repository root; `E` = `engine/src/main/java/io/kentra
 
 | Component | File | Responsibility |
 |---|---|---|
-| Gradle build | `settings.gradle.kts`, `build.gradle.kts`, `gradle/libs.versions.toml`, `gradle/wrapper/*`, `engine/build.gradle.kts`, `confluent-rules/build.gradle.kts` | Two modules, Java 21 toolchain, version catalog, test dependencies. |
+| Gradle build | `settings.gradle.kts`, `build.gradle.kts`, `gradle/libs.versions.toml`, `gradle/wrapper/*`, `engine/build.gradle.kts`, `confluent-rules/build.gradle.kts` | Two modules, Java 21 toolchain (auto-provisioned by the foojay toolchain resolver in settings), version catalog, test dependencies, `java-test-fixtures` on `:engine`. |
 | `RecordType` | `E/domain/model/RecordType.java` | Record shape: name + ordered `FieldType`s. |
 | `FieldType` | `E/domain/model/FieldType.java` | name, fullName, typeName, tags, `ValueType`, nullable, evaluable. |
 | `ValueType` | `E/domain/model/ValueType.java` | Sealed: `Primitive(PrimitiveKind)`, `Record(RecordType)`, `ListOf`, `MapOf`. |
 | `PrimitiveKind` | `E/domain/model/PrimitiveKind.java` | `BOOL`, `INT`, `DOUBLE`, `STRING`, `BYTES`. |
 | `RecordValue` | `E/domain/model/RecordValue.java` | Interface: `Object get(String fieldName)`. |
 | `Rule` | `E/domain/model/Rule.java` | Sealed `RecordRule` / `FieldRule`: name, optional guard, condition, disabled, metadata (+ selector tags). |
-| `RuleMetadata` | `E/domain/model/RuleMetadata.java` | Opaque doc, tags, params, onFailure, onSuccess, failureMessage. |
+| `RuleMetadata` | `E/domain/model/RuleMetadata.java` | Opaque doc, mode, tags, params, onFailure, onSuccess, failureMessage. |
 | `Finding` | `E/domain/model/Finding.java` | Rule name, metadata, optional field full name. |
 | `ErrorOutcome` | `E/domain/model/ErrorOutcome.java` | As `Finding` plus a reason. |
 | `EvaluationResult` | `E/domain/model/EvaluationResult.java` | `List<Finding>`, `List<ErrorOutcome>`. |
@@ -258,6 +264,7 @@ Paths are relative to the repository root; `E` = `engine/src/main/java/io/kentra
 | `RecordValueProvider` | `E/domain/logic/cel/RecordValueProvider.java` | `CelValueProvider` exposing `RecordValue` as CEL struct values. |
 | `CelExpressionCompiler` | `E/domain/logic/cel/CelExpressionCompiler.java` | Builds a CEL environment per binding set; compiles guard/condition; returns program or type-check error. |
 | `ConfluentRuleImporter` | `C/ConfluentRuleImporter.java` | `importRules(String payloadJson, RecordType) → ImportResult`. |
+| `ConfluentImportException` | `C/ConfluentImportException.java` | Unchecked; the payload is not well-formed JSON — wraps the parse failure. |
 | `ImportResult` | `C/ImportResult.java` | `RuleSet`, `List<Diagnostic>`. |
 | `Diagnostic` | `C/Diagnostic.java` | Optional rule name, source list, reason. |
 | DTOs | `C/dto/SchemaPayloadDto.java`, `RuleSetDto.java`, `RuleDto.java`, `MetadataDto.java` | Jackson view of the payload. |
@@ -266,7 +273,7 @@ Paths are relative to the repository root; `E` = `engine/src/main/java/io/kentra
 | `RuleNameValidator` | `C/RuleNameValidator.java` | Confluent name rule (letter/`_` start; letters, digits, `_`, `-`; ≤ 256). |
 | Engine ArchUnit test | `engine/src/test/java/io/kentra/kafkadq/engine/ArchitectureTest.java` | D10 whitelist rules for the engine. |
 | Adapter ArchUnit test | `confluent-rules/src/test/java/io/kentra/kafkadq/confluent/ArchitectureTest.java` | Adapter may not reach into `…logic.cel` or `dev.cel`. |
-| Test fakes | `engine/src/test/java/io/kentra/kafkadq/engine/domain/fake/MapRecordValue.java`, `RecordTypes.java` | Map-backed values and record-type fixtures for scenario tests. |
+| Test fakes | `engine/src/testFixtures/java/io/kentra/kafkadq/engine/domain/fake/MapRecordValue.java`, `RecordTypes.java` | Map-backed values and record-type fixtures for scenario tests. |
 
 ## NFR Discharge
 

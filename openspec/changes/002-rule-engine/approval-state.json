@@ -64,6 +64,34 @@
       "approvedBy": "jony",
       "approvedAt": "2026-09-28T15:34:25Z",
       "notes": ""
+    },
+    {
+      "stage": "design",
+      "status": "approved",
+      "designSkipped": false,
+      "artifacts": {
+        "design.md": "sha256:3f20892ad9500f14c4339276c78d0ee72c37c465817dee76d5b263796a55111e"
+      },
+      "constitutionHash": "sha256:72114b2d18709fa3422f3416027654ee3bdbf74cda1ad579b223ebab758c63fb",
+      "deviationConstitutionHash": "sha256:72114b2d18709fa3422f3416027654ee3bdbf74cda1ad579b223ebab758c63fb",
+      "deviationRef": "deviation.json",
+      "approvedBy": "jony",
+      "approvedAt": "2026-09-28T15:49:07Z",
+      "notes": ""
+    },
+    {
+      "stage": "plan",
+      "status": "approved",
+      "designSkipped": false,
+      "artifacts": {
+        "plan.yaml": "sha256:b3eb8f51023bd9eed7aaa7260d2679dc0b69130bf03130b27bd0614ea1d70005"
+      },
+      "constitutionHash": "sha256:72114b2d18709fa3422f3416027654ee3bdbf74cda1ad579b223ebab758c63fb",
+      "deviationConstitutionHash": "sha256:72114b2d18709fa3422f3416027654ee3bdbf74cda1ad579b223ebab758c63fb",
+      "deviationRef": "deviation.json",
+      "approvedBy": "jony",
+      "approvedAt": "2026-09-28T15:52:40Z",
+      "notes": ""
     }
   ]
 }
