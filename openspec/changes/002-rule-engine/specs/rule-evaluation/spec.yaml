@@ -1,0 +1,359 @@
+capability: rule-evaluation
+deltas:
+  - op: ADDED
+    requirement:
+      name: Rule sets are compiled against a record type
+      text: |
+        The engine SHALL compile a rule set against a record type that
+        describes the shape of the records it will evaluate: the record's
+        fields, each field's name, full name, type name and tags, and the
+        nesting of records within records. The engine SHALL treat a field's
+        full name and type name as opaque strings supplied by the record type
+        and SHALL NOT derive, reformat or validate them. The engine SHALL
+        evaluate a compiled rule set against record values of that record
+        type.
+
+        The fields a field-level rule is offered are exactly the fields the
+        record type declares as evaluable; which fields those are is decided
+        by whoever constructs the record type, not by the engine.
+      scenarios:
+        - name: Rule set compiled against a record type
+          given:
+            - a record type declaring the fields `ssn` and `age`
+            - rules whose expressions are valid against that record type
+          when:
+            - a rule set is compiled from those rules against the record type
+          then:
+            - compilation succeeds
+            - the rule set evaluates record values of that record type
+        - name: Full name is reported as declared
+          given:
+            - a record type declaring an evaluable field whose full name is `com.acme.Address.zip`
+            - a field-level rule the field's value violates
+          when:
+            - a record value is evaluated against the rule set
+          then:
+            - the finding carries the full name `com.acme.Address.zip` unchanged
+
+  - op: ADDED
+    requirement:
+      name: Record-level condition evaluation
+      text: |
+        The engine SHALL evaluate a record-level condition rule against the
+        record as a whole, binding the record to its expressions as
+        `message`. A record-level rule MAY declare a guard expression. Where
+        it does, the engine SHALL evaluate the condition only when the guard
+        evaluates to true, and SHALL otherwise treat the rule as satisfied for
+        that record. The engine SHALL produce one finding for the rule when
+        its condition evaluates to false.
+      scenarios:
+        - name: Condition holds
+          given:
+            - a rule set containing one record-level condition on a record field
+            - a record that satisfies the condition
+          when:
+            - the record is evaluated against the rule set
+          then:
+            - no finding is produced
+        - name: Condition is violated
+          given:
+            - a rule set containing one record-level condition on a record field
+            - a record that does not satisfy the condition
+          when:
+            - the record is evaluated against the rule set
+          then:
+            - exactly one finding is produced
+            - the finding names the violated rule
+            - the finding carries no field name
+        - name: Guard excludes the record
+          given:
+            - a record-level rule whose guard evaluates to false for a record
+            - that record does not satisfy the rule's condition
+          when:
+            - the record is evaluated against the rule set
+          then:
+            - no finding is produced for that rule
+            - no error is reported
+
+  - op: ADDED
+    requirement:
+      name: Field-level condition evaluation
+      text: |
+        The engine SHALL support field-level condition rules comprising a
+        condition expression and an OPTIONAL guard expression. For each field
+        the rule is offered, the engine SHALL evaluate the guard, where one is
+        present, and SHALL evaluate the condition only when the guard
+        evaluates to true; where a rule declares no guard the engine SHALL
+        evaluate the condition for every field the rule is offered.
+
+        Both expressions SHALL bind that field's `name`, `fullName`,
+        `typeName`, `tags` (as a list) and `value`, together with the record
+        that directly contains the field as `message`. For a field inside a
+        nested record, `message` SHALL be that nested record, not the root
+        record.
+
+        The engine SHALL produce one finding for each evaluated field whose
+        condition evaluates to false, and SHALL continue evaluating the
+        remaining fields after a finding.
+      scenarios:
+        - name: Rule without a guard is evaluated for every field offered
+          given:
+            - a field-level rule declaring a condition and no guard
+            - a record with two evaluable fields, one of which violates the condition
+          when:
+            - the record is evaluated against the rule set
+          then:
+            - the condition is evaluated for both fields
+            - exactly one finding is produced, for the violating field
+        - name: Guard selects a subset of fields
+          given:
+            - a record with evaluable fields `ssn` and `age`
+            - a field-level rule whose guard selects fields named `ssn`
+            - the record's `ssn` value does not satisfy the rule's condition
+            - the record's `age` value would not satisfy the rule's condition either
+          when:
+            - the record is evaluated against the rule set
+          then:
+            - exactly one finding is produced
+            - the finding identifies the field `ssn`
+        - name: Guard selects no field
+          given:
+            - a record with no evaluable field the rule's guard selects
+          when:
+            - the record is evaluated against the rule set
+          then:
+            - no finding is produced
+            - no error is reported
+        - name: Several selected fields violate the condition
+          given:
+            - a record with two evaluable fields the rule's guard selects
+            - neither field's value satisfies the rule's condition
+          when:
+            - the record is evaluated against the rule set
+          then:
+            - two findings are produced
+            - each finding identifies the field it was produced for
+        - name: Field in a nested record binds its containing record
+          given:
+            - a record whose nested record `address` contains an evaluable field `zip`
+            - a field-level rule whose condition compares `value` against a sibling field of `message`
+            - the `zip` value violates that condition
+          when:
+            - the record is evaluated against the rule set
+          then:
+            - "`message` is bound to the `address` record while `zip` is evaluated"
+            - a finding is produced carrying the full name the record type declares for `zip`
+
+  - op: ADDED
+    requirement:
+      name: Tag-based field selection
+      text: |
+        The engine SHALL restrict a field-level rule that declares one or more
+        tags to fields carrying at least one of those tags, and SHALL apply
+        that tag filter before evaluating the rule's guard expression. A
+        field-level rule that declares no tags SHALL be offered every
+        evaluable field.
+      scenarios:
+        - name: Tagged field is evaluated
+          given:
+            - a field-level rule declaring the tag `PII`
+            - a record whose field `ssn` carries the tag `PII` and violates the rule's condition
+          when:
+            - the record is evaluated against the rule set
+          then:
+            - a finding is produced for the field `ssn`
+        - name: Untagged field is skipped despite a matching guard
+          given:
+            - a field-level rule declaring the tag `PII`
+            - a record whose field `note` carries no tag, matches the rule's guard, and violates the rule's condition
+          when:
+            - the record is evaluated against the rule set
+          then:
+            - no finding is produced for the field `note`
+        - name: Any one declared tag suffices
+          given:
+            - a field-level rule declaring the tags `PII` and `SENSITIVE`
+            - a record whose field `iban` carries only the tag `SENSITIVE` and violates the rule's condition
+          when:
+            - the record is evaluated against the rule set
+          then:
+            - a finding is produced for the field `iban`
+
+  - op: ADDED
+    requirement:
+      name: Exhaustive evaluation of a rule set
+      text: |
+        The engine SHALL evaluate every enabled rule in the rule set against
+        the record and SHALL return all outcomes from a single evaluation. It
+        SHALL NOT stop evaluating once a rule has produced a finding or an
+        error outcome. The engine reports; it never aborts a record.
+      scenarios:
+        - name: Two rules are both violated
+          given:
+            - a rule set containing two enabled rules
+            - a record that violates both
+          when:
+            - the record is evaluated against the rule set
+          then:
+            - two findings are produced
+            - each names the rule that produced it
+        - name: Empty rule set
+          given:
+            - a rule set containing no rules
+          when:
+            - a record is evaluated against the rule set
+          then:
+            - no finding is produced
+            - no error is reported
+
+  - op: ADDED
+    requirement:
+      name: Disabled rules are not evaluated
+      text: |
+        The engine SHALL NOT evaluate a rule marked as disabled, and SHALL
+        produce neither a finding nor an error outcome for it.
+      scenarios:
+        - name: Disabled rule that would be violated
+          given:
+            - a rule set containing one disabled rule and one enabled rule
+            - a record that violates both
+          when:
+            - the record is evaluated against the rule set
+          then:
+            - exactly one finding is produced
+            - the finding names the enabled rule
+
+  - op: ADDED
+    requirement:
+      name: Expressions are compiled and type-checked before the rule set is usable
+      text: |
+        The engine SHALL compile every rule expression when the rule set is
+        compiled, type-checking it statically against the record type: each
+        field-level expression against the type of every field it may be
+        offered, and each record-level expression against the record type.
+        A condition expression SHALL type-check to a boolean. The engine SHALL
+        reject compilation of a rule set containing an expression that fails
+        to parse or type-check, reporting the offending rule's name together
+        with the failure, and SHALL NOT defer such a failure to evaluation
+        time.
+
+        The engine SHALL additionally allow a single rule to be compiled on
+        its own against a record type, reporting success or the failure, so
+        that a caller can decide per rule whether to include it.
+      scenarios:
+        - name: Malformed expression is rejected at compilation
+          given:
+            - a rule whose expression is not a valid CEL expression
+          when:
+            - a rule set is compiled from it
+          then:
+            - compilation fails
+            - the reported error names the offending rule and describes the failure
+            - no record evaluation takes place
+        - name: Expression referencing an undeclared field is rejected
+          given:
+            - a record type that does not declare a field `email`
+            - a record-level rule whose condition reads `message.email`
+          when:
+            - a rule set is compiled from it against the record type
+          then:
+            - compilation fails
+            - the reported error names the rule
+        - name: Condition that is not boolean is rejected
+          given:
+            - a rule whose condition expression type-checks to a string
+          when:
+            - a rule set is compiled from it
+          then:
+            - compilation fails
+            - the reported error names the rule
+        - name: A single rule is compiled on its own
+          given:
+            - one rule that compiles and one that does not
+          when:
+            - each rule is compiled on its own against the record type
+          then:
+            - the first is reported as compiled
+            - the second is reported as failed, with the failure described
+        - name: Valid rule set is compiled
+          given:
+            - rules whose expressions are all valid against the record type
+          when:
+            - a rule set is compiled from them
+          then:
+            - compilation succeeds
+            - the rule set is ready to evaluate records
+
+  - op: ADDED
+    requirement:
+      name: Evaluation errors are contained to the rule that raised them
+      text: |
+        When evaluating a rule's condition expression against a record raises
+        a runtime error, or yields a result that is not a boolean (possible
+        only where the expression's static type is dynamic, or yields null),
+        the engine SHALL record an error outcome attributed to that rule,
+        distinguishable from a finding, and SHALL continue evaluating the
+        remaining fields and rules. It SHALL NOT abort the evaluation of the
+        record.
+
+        A guard expression is a selector, not an assertion, and is not
+        subject to this rule. When a guard raises a runtime error, or yields
+        any result other than boolean true, the engine SHALL skip that field
+        (or, for a record-level rule, that record) silently — producing
+        neither a finding nor an error outcome — and SHALL continue.
+      scenarios:
+        - name: A guard raises a runtime error
+          given:
+            - a field-level rule whose guard errors at runtime for one field of the record
+            - a second field for which the guard succeeds and the condition is violated
+          when:
+            - the record is evaluated against the rule set
+          then:
+            - no error outcome is reported for the field whose guard errored
+            - no finding is produced for that field
+            - a finding is still produced for the second field
+        - name: A guard yields a non-boolean result
+          given:
+            - a field-level rule whose guard evaluates to a non-boolean value for a field
+          when:
+            - the record is evaluated against the rule set
+          then:
+            - that field is skipped
+            - no error outcome is reported
+        - name: A condition raises a runtime error
+          given:
+            - a rule set containing a rule whose condition expression errors at runtime for the given record
+            - a second enabled rule the record violates
+          when:
+            - the record is evaluated against the rule set
+          then:
+            - an error outcome is reported, attributed to the erroring rule
+            - a finding is still produced for the second rule
+        - name: A condition yields null at runtime
+          given:
+            - a rule whose condition expression has a dynamic static type and evaluates to null for a record
+          when:
+            - the record is evaluated against the rule set
+          then:
+            - an error outcome is reported for that rule
+            - the outcome is distinguishable from a finding
+
+  - op: ADDED
+    requirement:
+      name: Outcomes are attributable to their rule
+      text: |
+        Every finding and every error outcome the engine returns SHALL
+        identify the rule that produced it by name, SHALL carry that rule's
+        declared metadata unchanged, and SHALL carry the full name of the
+        field it concerns for field-level rules and no field name for
+        record-level rules.
+      scenarios:
+        - name: Finding carries rule identity and metadata
+          given:
+            - a rule declaring a name, documentation text, tags, parameters and a failure disposition
+            - a record that violates it
+          when:
+            - the record is evaluated against the rule set
+          then:
+            - the finding names the rule
+            - the finding exposes the rule's documentation, tags, parameters and failure disposition unchanged

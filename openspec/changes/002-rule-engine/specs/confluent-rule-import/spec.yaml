@@ -1,0 +1,349 @@
+capability: confluent-rule-import
+deltas:
+  - op: ADDED
+    requirement:
+      name: Import of domain rules from a Confluent schema's data contract
+      text: |
+        The adapter SHALL read the `ruleSet` and `metadata` objects of a
+        Schema Registry schema, as they appear in the registry's schema JSON,
+        together with the engine record type the rules will be evaluated
+        against. It SHALL produce one engine rule for each supported entry in
+        the ruleSet's `domainRules`, and a list of diagnostics describing
+        every entry it did not import and why. The adapter SHALL NOT contact
+        a Schema Registry.
+
+        Where Confluent's interpretation of a rule is defined, the adapter
+        SHALL follow it. Where Confluent's disposition of a failure differs
+        from kafka-dq's — Confluent enforces by failing serialization,
+        kafka-dq reports — the adapter SHALL report a diagnostic and continue,
+        and this specification states each such divergence explicitly.
+      scenarios:
+        - name: Two supported domain rules
+          given:
+            - a ruleSet whose `domainRules` holds two supported rules
+          when:
+            - the ruleSet is imported
+          then:
+            - two engine rules are produced
+            - each engine rule corresponds to one `domainRules` entry
+        - name: Absent or empty ruleSet
+          given:
+            - a schema carrying no `ruleSet`, or a `ruleSet` with no `domainRules`
+          when:
+            - the ruleSet is imported
+          then:
+            - an empty set of engine rules is produced
+            - no error is reported
+
+  - op: ADDED
+    requirement:
+      name: Only domain rules are imported
+      text: |
+        The adapter SHALL import only entries of `domainRules`. It SHALL NOT
+        import entries of `migrationRules` or `encodingRules`, and SHALL
+        report each such entry as a diagnostic. Within `domainRules`, the
+        adapter SHALL import rules whose `mode` is `WRITE`, `READ` or
+        `WRITEREAD`, and SHALL treat an absent `mode` as `WRITEREAD`, as
+        Confluent does. A `domainRules` entry whose `mode` is `UPGRADE`,
+        `DOWNGRADE` or `UPDOWN` is never selected by Confluent for domain
+        evaluation; the adapter SHALL NOT import it and SHALL report it as a
+        diagnostic.
+      scenarios:
+        - name: Migration and encoding rules are skipped
+          given:
+            - a ruleSet holding one `migrationRules` entry, one `encodingRules` entry and one supported domain rule
+          when:
+            - the ruleSet is imported
+          then:
+            - one engine rule is produced, for the domain rule
+            - a diagnostic names each skipped entry and the list it came from
+        - name: All three domain modes are imported
+          given:
+            - a ruleSet whose `domainRules` holds one `WRITE`, one `READ` and one `WRITEREAD` rule
+          when:
+            - the ruleSet is imported
+          then:
+            - three engine rules are produced
+            - each engine rule carries the mode declared on its source rule
+        - name: Absent mode defaults to WRITEREAD
+          given:
+            - a supported domain rule declaring no `mode`
+          when:
+            - the ruleSet is imported
+          then:
+            - an engine rule is produced
+            - its mode is `WRITEREAD`
+        - name: Migration mode inside domainRules is skipped
+          given:
+            - a `domainRules` entry whose `mode` is `UPGRADE`
+          when:
+            - the ruleSet is imported
+          then:
+            - no engine rule is produced for it
+            - a diagnostic names the rule and its mode
+
+  - op: ADDED
+    requirement:
+      name: Rule sets disabled for every environment are not imported
+      text: |
+        Where the ruleSet declares `enableAt` as `NONE`, Confluent runs none
+        of its rules; the adapter SHALL import no rules and SHALL report a
+        single diagnostic saying so. Where `enableAt` is absent or `ALL`, the
+        adapter SHALL import normally. Where `enableAt` names any other
+        execution environment, the adapter SHALL import normally and SHALL
+        report a diagnostic that the environment restriction was not applied.
+      scenarios:
+        - name: enableAt NONE
+          given:
+            - a ruleSet declaring `enableAt` `NONE` and holding two supported domain rules
+          when:
+            - the ruleSet is imported
+          then:
+            - no engine rule is produced
+            - one diagnostic reports that the ruleSet is disabled
+        - name: enableAt names a specific environment
+          given:
+            - a ruleSet declaring an `enableAt` value other than `NONE` or `ALL`
+          when:
+            - the ruleSet is imported
+          then:
+            - its supported domain rules are imported
+            - a diagnostic reports that the environment restriction was not applied
+
+  - op: ADDED
+    requirement:
+      name: Mapping of CEL and CEL_FIELD rule types
+      text: |
+        The adapter SHALL map a rule of `type` `CEL` to a record-level
+        condition and a rule of `type` `CEL_FIELD` to a field-level
+        condition.
+
+        For both types the guard is optional and the adapter SHALL resolve it
+        exactly as Confluent does. Where the `expr` contains a `;`, the text
+        before the first `;` is the guard and the text after it is the
+        condition; where that leading text is empty or blank, the rule SHALL
+        have no guard. Where the `expr` contains no `;`, the whole `expr` is
+        the condition and the rule SHALL have no guard. Where the parameter
+        `cel.ignore.guard.separator` resolves to `true`, the adapter SHALL
+        NOT treat any `;` as a separator and SHALL take the whole `expr` as
+        the condition with no guard. A rule parameter SHALL resolve from the
+        rule's `params` first and, where the rule does not declare it, from
+        the schema's `metadata.properties`.
+      scenarios:
+        - name: A CEL rule becomes a record-level condition
+          given:
+            - a domain rule of `kind` `CONDITION` and `type` `CEL` whose `expr` contains no `;`
+          when:
+            - the ruleSet is imported
+          then:
+            - a record-level condition rule is produced
+            - its condition is the source rule's `expr`
+            - it declares no guard
+        - name: A CEL rule with a guard
+          given:
+            - a domain rule of `type` `CEL` whose `expr` contains a `;`
+          when:
+            - the ruleSet is imported
+          then:
+            - a record-level condition rule is produced
+            - its guard is the text before the first `;`
+            - its condition is the text after the first `;`
+        - name: A CEL_FIELD rule becomes a guarded field-level condition
+          given:
+            - a domain rule of `kind` `CONDITION` and `type` `CEL_FIELD` whose `expr` contains a `;` separator
+          when:
+            - the ruleSet is imported
+          then:
+            - a field-level condition rule is produced
+            - its guard is the text before the first `;`
+            - its condition is the text after the first `;`
+        - name: A CEL_FIELD rule without a separator is unguarded
+          given:
+            - a domain rule of `type` `CEL_FIELD` whose `expr` contains no `;`
+          when:
+            - the ruleSet is imported
+          then:
+            - a field-level condition rule is produced
+            - its condition is the whole `expr`
+            - it declares no guard
+            - no diagnostic is reported
+        - name: A blank guard means no guard
+          given:
+            - a domain rule of `type` `CEL_FIELD` whose `expr` begins with `;`
+          when:
+            - the ruleSet is imported
+          then:
+            - a field-level condition rule is produced
+            - its condition is the text after the `;`
+            - it declares no guard
+        - name: The rule opts out of guard parsing
+          given:
+            - a domain rule whose `params` set `cel.ignore.guard.separator` to `true`
+            - that rule's `expr` contains a `;` inside a string literal
+          when:
+            - the ruleSet is imported
+          then:
+            - its condition is the whole `expr`, unsplit
+            - it declares no guard
+        - name: The schema opts out of guard parsing
+          given:
+            - a schema whose `metadata.properties` set `cel.ignore.guard.separator` to `true`
+            - a domain rule declaring no such parameter, whose `expr` contains a `;`
+          when:
+            - the ruleSet is imported
+          then:
+            - its condition is the whole `expr`, unsplit
+            - it declares no guard
+
+  - op: ADDED
+    requirement:
+      name: Unsupported rules are reported rather than dropped or fatal
+      text: |
+        When a `domainRules` entry cannot be represented as an engine rule —
+        because its `kind` is `TRANSFORM` (including where `kind` is absent,
+        which Confluent treats as `TRANSFORM`), its `type` is neither `CEL`
+        nor `CEL_FIELD`, it declares no `expr`, or its expression fails to
+        compile against the supplied record type — the adapter SHALL omit that
+        rule, SHALL report a diagnostic naming the rule and the reason it was
+        omitted, and SHALL still import every remaining supported rule in the
+        same ruleSet.
+
+        This is a deliberate divergence in disposition: Confluent fails the
+        record when it finds no executor for a rule's type or a rule fails to
+        compile; kafka-dq reports the rule and evaluates the rest.
+      scenarios:
+        - name: A transform rule is omitted
+          given:
+            - a ruleSet holding one `kind` `TRANSFORM` rule and one supported condition rule
+          when:
+            - the ruleSet is imported
+          then:
+            - one engine rule is produced, for the condition rule
+            - a diagnostic names the transform rule and reports that transforms are unsupported
+        - name: A rule with no kind is treated as a transform
+          given:
+            - a domain rule of `type` `CEL` declaring no `kind`
+          when:
+            - the ruleSet is imported
+          then:
+            - no engine rule is produced for it
+            - a diagnostic names the rule and reports that its kind defaulted to `TRANSFORM`
+        - name: An unsupported rule type is omitted
+          given:
+            - a ruleSet holding one rule of `type` `JSONATA` and one supported condition rule
+          when:
+            - the ruleSet is imported
+          then:
+            - one engine rule is produced
+            - a diagnostic names the omitted rule and its unsupported type
+        - name: A condition rule without an expression is omitted
+          given:
+            - a `kind` `CONDITION` rule of `type` `CEL` declaring no `expr`
+          when:
+            - the ruleSet is imported
+          then:
+            - no engine rule is produced for it
+            - a diagnostic names the rule and reports the missing expression
+        - name: An expression that fails to compile is omitted
+          given:
+            - a ruleSet holding one rule whose `expr` does not compile against the supplied record type and one supported condition rule
+          when:
+            - the ruleSet is imported
+          then:
+            - one engine rule is produced
+            - a diagnostic names the omitted rule and describes the compilation failure
+            - the import does not fail
+
+  - op: ADDED
+    requirement:
+      name: Disabled rules are not imported
+      text: |
+        The adapter SHALL NOT produce an engine rule for a `domainRules` entry
+        whose `disabled` field is true.
+      scenarios:
+        - name: Disabled rule
+          given:
+            - a ruleSet holding one rule with `disabled` true and one supported enabled rule
+          when:
+            - the ruleSet is imported
+          then:
+            - one engine rule is produced, for the enabled rule
+            - no engine rule is produced for the disabled rule
+
+  - op: ADDED
+    requirement:
+      name: Source rule metadata is preserved on the engine rule
+      text: |
+        For each imported rule the adapter SHALL carry the source rule's
+        `name`, `doc`, `mode`, `tags`, `params`, `onSuccess` and `onFailure`
+        onto the engine rule unchanged, including comma-separated action
+        pairs such as `NONE,ERROR`, so that findings remain attributable to
+        the Confluent rule that produced them and the caller can decide
+        disposition. Where `onFailure` is absent the adapter SHALL apply
+        Confluent's default of `ERROR`; where `onSuccess` is absent it SHALL
+        apply `NONE`.
+
+        The adapter SHALL set the engine rule's failure message as Confluent
+        does: the rule's `doc` where present, and otherwise
+        `Expr failed: '<expr>'` with the rule's full `expr`.
+      scenarios:
+        - name: Declared metadata is carried through
+          given:
+            - a domain rule declaring `name`, `doc`, `mode`, `tags`, `params`, `onSuccess` and `onFailure`
+          when:
+            - the ruleSet is imported
+          then:
+            - the engine rule exposes each of those values unchanged
+        - name: Omitted dispositions take their Confluent defaults
+          given:
+            - a domain rule declaring neither `onSuccess` nor `onFailure`
+          when:
+            - the ruleSet is imported
+          then:
+            - the engine rule's failure disposition is `ERROR`
+            - the engine rule's success disposition is `NONE`
+        - name: Failure message falls back to the expression
+          given:
+            - a domain rule declaring no `doc`, whose `expr` is `size(message.ssn) == 9`
+          when:
+            - the ruleSet is imported
+          then:
+            - "the engine rule's failure message is `Expr failed: 'size(message.ssn) == 9'`"
+
+  - op: ADDED
+    requirement:
+      name: Malformed ruleSet input
+      text: |
+        When the supplied document cannot be parsed, the adapter SHALL fail
+        the import and report an error describing the parse failure. When the
+        document parses but an individual rule entry lacks a field Confluent
+        requires (`name` or `type`), or its `name` violates Confluent's
+        naming rule — a first character that is a letter or `_`, remaining
+        characters letters, digits, `_` or `-`, at most 256 characters — the
+        adapter SHALL omit that entry, report a diagnostic identifying it and
+        the problem, and import the remaining rules.
+      scenarios:
+        - name: Unparseable document
+          given:
+            - a document that is not well-formed
+          when:
+            - the ruleSet is imported
+          then:
+            - the import fails
+            - the reported error describes the parse failure
+        - name: Rule entry missing a required field
+          given:
+            - a ruleSet holding one rule with no `type` and one supported rule
+          when:
+            - the ruleSet is imported
+          then:
+            - one engine rule is produced
+            - a diagnostic identifies the incomplete entry and the missing field
+        - name: Rule entry with an invalid name
+          given:
+            - a ruleSet holding one rule named `1bad name` and one supported rule
+          when:
+            - the ruleSet is imported
+          then:
+            - one engine rule is produced
+            - a diagnostic identifies the entry and reports the invalid name

@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "change": "002-rule-engine",
+  "issue": "kentra-io/kafka-dq#2",
+  "gates": [
+    {
+      "stage": "refine",
+      "status": "approved",
+      "designSkipped": false,
+      "artifacts": {
+        "proposal.md": "sha256:b8919347298f2ae8e95e971ce1eefb7cb0d43f0c8923107acaa2da801976bc8b",
+        "specs/confluent-rule-import/spec.yaml": "sha256:79d6ee853a4f9133e98458c91691060abe28718d63e21a96f39772bfb8645be3",
+        "specs/rule-evaluation/spec.yaml": "sha256:8a2681eb401d38d18e3bd0b42eede3152a0499df8a90597b86eaa0afbbc12962"
+      },
+      "constitutionHash": "sha256:72114b2d18709fa3422f3416027654ee3bdbf74cda1ad579b223ebab758c63fb",
+      "deviationConstitutionHash": null,
+      "deviationRef": null,
+      "approvedBy": "jony",
+      "approvedAt": "2026-09-10T13:42:29Z",
+      "notes": "Scope confirmed: library + adapter only; Apicurio registry integration deferred to #1."
+    },
+    {
+      "stage": "refine",
+      "status": "approved",
+      "designSkipped": false,
+      "artifacts": {
+        "proposal.md": "sha256:6766eaf2ccbc22f91174a4e5c75c757fa8d628f69d54ea1d01d7ba6bb1671999",
+        "specs/confluent-rule-import/spec.yaml": "sha256:bcb6c4c1b92a046dfdd7a3bde9ef8801bed360cb2ea217bb87f5b8ac1d965c75",
+        "specs/rule-evaluation/spec.yaml": "sha256:5da64e342b96d5cf97065c93a4d9b2c0f36cdc7b3cbc500e2858105b280bc5bf"
+      },
+      "constitutionHash": "sha256:72114b2d18709fa3422f3416027654ee3bdbf74cda1ad579b223ebab758c63fb",
+      "deviationConstitutionHash": null,
+      "deviationRef": null,
+      "approvedBy": "jony",
+      "approvedAt": "2026-09-28T12:16:26Z",
+      "notes": ""
+    }
+  ]
+}
