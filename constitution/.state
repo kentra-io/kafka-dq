@@ -1,0 +1,10 @@
+schemaVersion: 1
+managed:
+    - path: .claude/skills/adr-draft/SKILL.md
+      hash: 598dff2b85747841d36078e3233bba44ee29e4ba8b3fd5d5137db71f63564cdf
+    - path: .claude/skills/constitution-gov/SKILL.md
+      hash: 67c37fa975f8a6a762c4c1a6715d5f80c1044890d2bcf33b0d342c741e4673cf
+    - path: .claude/skills/plan-gate/SKILL.md
+      hash: 3ac069311451ce399676e06089f92cb55211e885626a9a3824fae72c39e9c0c1
+    - path: CLAUDE.md
+      hash: a0462f2be00630a7976f33e83120d4de0aad6c6a3af4bfc1e934bdb458d4f40e
