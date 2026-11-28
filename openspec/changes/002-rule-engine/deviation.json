@@ -1,7 +1,0 @@
-{
-  "generatedAt": "2026-09-28T15:52:33Z",
-  "constitutionHash": "sha256:72114b2d18709fa3422f3416027654ee3bdbf74cda1ad579b223ebab758c63fb",
-  "plan": "openspec/changes/002-rule-engine/plan.yaml",
-  "deviations": [],
-  "summary": {"critical": 0, "high": 0, "medium": 0, "low": 0}
-}
