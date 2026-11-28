@@ -11,8 +11,8 @@ type: feature
 kafka-dq has no code yet, and everything the product will do — consumer-mode
 monitoring now, preventive proxy-mode evaluation later — runs through one
 shared rule-evaluation engine. Building that engine first establishes the
-deployment-independent core the constitution requires
-(ADR-0001/architecture/standalone-engine-library) and, with it, the project's
+deployment-independent core every mode needs (a separate module with no
+dependency on Kafka, on any deployment mode or on any JVM framework) and, with it, the project's
 build and module layout.
 
 ## What Changes
@@ -35,9 +35,9 @@ build and module layout.
   dialect can be added later without touching the engine.
 - Initial project scaffolding this requires: Gradle build, module layout, JUnit
   5, and the ArchUnit tests that enforce layer boundaries and the engine's
-  dependency whitelist (ADR-0001/architecture/archunit-enforces-layers,
-  ADR-0001/testing/three-tier-tests). These carry no spec requirements of their
-  own — they discharge standing constitution rules.
+  dependency whitelist, and the three-tier test layout. These carry no spec
+  requirements of their own — they follow the project's standing architecture
+  and testing rules (see the design's Context).
 
 - **Rules are compiled against a record type.** kafka-dq is a schema-driven
   tool, so the engine compiles a rule set once per record type with static
@@ -71,11 +71,11 @@ that runs against a broker.
   Gradle/module scaffolding that hosts them. No existing code is modified —
   the repository currently contains only a README.
 - **Dependencies.** CEL for the JVM (`dev.cel`) enters the engine's domain
-  dependency whitelist; a YAML/JSON parser enters the adapter. Both must clear
-  ADR-0001/purpose/open-source. The engine takes no dependency on
+  dependency whitelist; a YAML/JSON parser enters the adapter. Both must be
+  open-source licensed, since kafka-dq is distributed as open source. The engine takes no dependency on
   `kafka-clients`, on Confluent's serializers, or on Spring
-  (ADR-0003 confines the framework to the application layer, which this change
-  does not build).
+  (Spring is confined to the application layer, which this change does not
+  build).
 - **Architecture.** This change fixes the module layout every later change
   builds on, and is the first exercise of the hexagonal boundary and the
   three-tier test strategy. Two design-stage questions it forces open: how a

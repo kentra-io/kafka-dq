@@ -3,7 +3,7 @@
 ## Context
 
 kafka-dq has no code yet. This change builds the shared rule-evaluation engine
-every deployment mode will consume (ADR-0001/architecture/standalone-engine-library),
+every deployment mode will consume as a library,
 a Confluent Data Quality Rules adapter that turns a schema's data contract into
 engine rules, and the Gradle scaffolding that hosts both.
 
@@ -18,10 +18,13 @@ Inputs this design is bound by:
   compatibility items are grouped in kentra-io/kafka-dq#3.
 - **Schema-driven, statically typed.** Rules are compiled once per record type
   with static CEL types, not evaluated as dynamically typed expressions.
-- **Constitution**: open-source dependencies only; engine free of Kafka,
-  deployment modes and JVM frameworks; ArchUnit-enforced dependency whitelist;
-  three-tier tests; JVM (ADR-0002); Spring confined to the application layer
-  of applications (ADR-0003 — not exercised here).
+- **Standing rules**: open-source dependencies only, since kafka-dq is
+  distributed as open source; the engine is a separate module free of Kafka,
+  deployment modes and JVM frameworks; hexagonal layers enforced by ArchUnit
+  tests with an explicit dependency whitelist; three-tier tests (per-class
+  unit, domain tests against in-memory fakes, integration via Testcontainers);
+  runs on the JVM, not as a native image; applications use Spring Boot with
+  Spring Kafka, confined to the application layer (not exercised here).
 - **Architecture skill**: `java-hexagonal`, single-use-case variant
   (authoritative for kafka-dq).
 
@@ -56,7 +59,7 @@ Inputs this design is bound by:
 
 *Alternatives:* one module with the adapter as a package (rejected — the
 engine's dependency whitelist would have to admit Jackson, and "engine is a
-separate module" is a constitution rule); an adapter module per
+separate module" is a standing rule); an adapter module per
 serialisation format (premature — projection is out of scope).
 
 ### D2. Compile-then-evaluate API
@@ -192,8 +195,8 @@ well-formed JSON fails the whole import with an unchecked
 `ConfluentImportException` wrapping the parse failure, so Jackson's
 exception types never reach callers; every other problem is a diagnostic.
 Jackson databind parses into
-kafka-dq's own DTOs — no Confluent artifacts (Confluent Community Licence vs
-ADR-0001/purpose/open-source). All Confluent defaults, guard splitting,
+kafka-dq's own DTOs — no Confluent artifacts (the Confluent Community Licence
+conflicts with the open-source rule). All Confluent defaults, guard splitting,
 the `cel.ignore.guard.separator` lookup, name validation, mode/kind
 filtering and `enableAt` handling live in the adapter.
 
@@ -225,7 +228,7 @@ JUnit 5 + AssertJ + ArchUnit; dependency versions are the latest at
 implementation (cel-java ≥ 0.14.0). All dependencies are Apache-2.0 (Guava,
 protobuf-java: Apache-2.0 / BSD-3).
 
-Tests (ADR-0001/testing/three-tier-tests):
+Tests (the three tiers of the standing testing rule):
 
 - tier 1 — per-class unit tests for classes with branching (traversal, pair
   compilation, guard splitting, rule mapping, name validation);
@@ -279,14 +282,10 @@ Paths are relative to the repository root; `E` = `engine/src/main/java/io/kentra
 
 - (none declared)
 
-Standing constitution rules this change exercises for the first time are
+Standing rules this change exercises for the first time are
 discharged by D1 and D10 (standalone engine module, ArchUnit whitelist) and
 D11 (three-tier tests; tier 3 intentionally empty because nothing performs
 I/O).
-
-## ADR proposals
-
-(none)
 
 ## Risks / Trade-offs
 
